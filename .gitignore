@@ -1,6 +1,5 @@
 node_modules/
 CLAUDE.md
-AGENTS.md
 .env
 logs/
 temp/
