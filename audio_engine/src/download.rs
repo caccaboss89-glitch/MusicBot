@@ -124,7 +124,7 @@ pub fn download_and_decode_advanced(
 
     // Extractor args configurable via env
     let extractor_args = env::var("YTDLP_EXTRACTOR_ARGS").unwrap_or_else(|_| {
-        "youtube:player_client=web,android,ios,mweb".to_string()
+        "youtube:player_client=default".to_string()
     });
     send_log(
         "info",

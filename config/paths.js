@@ -13,7 +13,9 @@ const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.join(__dirname, '..');
 export const IS_WINDOWS = process.platform === 'win32';
 export const PYTHON_BIN = process.env.PYTHON_BIN || (IS_WINDOWS ? 'python' : 'python3');
-export const DEFAULT_YTDLP_EXTRACTOR_ARGS = 'youtube:player_client=web,android,ios,mweb';
+// Leave yt-dlp's client selection alone: forcing a client list drops the
+// formats of most videos (SABR-only / missing-URL streams) and playback fails.
+export const DEFAULT_YTDLP_EXTRACTOR_ARGS = 'youtube:player_client=default';
 // yt-dlp needs a JavaScript engine to solve YouTube's `n` challenge, and it
 // enables only deno on its own. Node is the one interpreter this bot is
 // guaranteed to have, so it is the default here. Without it the extraction
