@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Script to version stats.json, playlists.json and data/monthly-stats/ on GitHub.
- * Monthly flow (e.g., July 1): GitHub push (stats+playlists+archive) → local archiving → reset stats.json
+ * Script to version stats.json, playlists.json, data/monthly-stats/ and data/covers/ on GitHub.
+ * Monthly flow (e.g., July 1): GitHub push (stats+playlists+archive+covers) → local archiving → reset stats.json
  */
 
 import fs from 'fs';
@@ -17,6 +17,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const STATS_FILE = path.join(PROJECT_ROOT, 'data', 'stats.json');
 const PLAYLIST_FILE = path.join(PROJECT_ROOT, 'data', 'playlists.json');
 const MONTHLY_STATS_DIR = path.join(PROJECT_ROOT, 'data', 'monthly-stats');
+const COVERS_DIR = path.join(PROJECT_ROOT, 'data', 'covers');
 const GIT_AUTHOR_NAME = process.env.GIT_AUTHOR_NAME || 'MusicBot';
 const GIT_AUTHOR_EMAIL = process.env.GIT_AUTHOR_EMAIL || 'bot@musicbot.local';
 const ROME_TZ = 'Europe/Rome';
@@ -87,6 +88,10 @@ function getGitDataPaths() {
   if (fs.existsSync(MONTHLY_STATS_DIR)) {
     paths.push('data/monthly-stats');
   }
+  // Covers of the local tracks, which the stats reference (src/utils/localTracks.js)
+  if (fs.existsSync(COVERS_DIR)) {
+    paths.push('data/covers');
+  }
   return paths;
 }
 
@@ -105,7 +110,7 @@ async function flushDataToDisk() {
 }
 
 /**
- * Commits and pushes stats.json, playlists.json and monthly-stats/ to GitHub.
+ * Commits and pushes stats.json, playlists.json, monthly-stats/ and covers/ to GitHub.
  * One command at a time: git refuses to run two operations on the same
  * repository at once, and the sequence below depends on its own order anyway.
  * @returns {Promise<boolean>} false only if push fails
@@ -117,7 +122,7 @@ async function gitPushDataFiles(commitMsg) {
   const status = await git(['status', '--porcelain', ...gitPaths]);
 
   if (!status.trim()) {
-    console.log('ℹ️ No changes in stats.json / playlists.json / monthly-stats to sync to GitHub');
+    console.log('ℹ️ No changes in stats.json / playlists.json / monthly-stats / covers to sync to GitHub');
     return true;
   }
 
@@ -129,7 +134,7 @@ async function gitPushDataFiles(commitMsg) {
 
   try {
     await git(['push', 'origin', 'HEAD']);
-    console.log('✅ stats.json, playlists.json and monthly-stats pushed to GitHub');
+    console.log('✅ stats.json, playlists.json, monthly-stats and covers pushed to GitHub');
   } catch {
     console.warn('⚠️ [STATS-PUSH] Non-fast-forward push; executing git pull --rebase and retrying...');
     try {
@@ -260,7 +265,7 @@ async function pushStats(forceArchive = false) {
     // Instead, the archive file sits on disk uncommitted until the FOLLOWING
     // month's push commits it — by then stats.json holds a different month's
     // data, so the two files never overlap in the same commit.
-    console.log('📤 Pushing stats.json, playlists.json and monthly-stats to GitHub...');
+    console.log('📤 Pushing stats.json, playlists.json, monthly-stats and covers to GitHub...');
     if (!await gitPushDataFiles(commitMsg)) {
       return false;
     }

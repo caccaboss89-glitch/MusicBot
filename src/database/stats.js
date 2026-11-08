@@ -14,7 +14,8 @@
 import fs from 'fs';
 import path from 'path';
 import { STATS_FILE } from '../../config/paths.js';
-import { canonicalSongKey } from '../utils/sanitize.js';
+import { canonicalSongKey, isLocalTrackUrl } from '../utils/sanitize.js';
+import { localCoverStatsPath } from '../utils/localTracks.js';
 
 // NOTE ON CACHING: unlike playlists.js, this module deliberately re-reads
 // stats.json on every mutation instead of holding the document in memory.
@@ -291,7 +292,8 @@ function recordSongStart(guildId, songInfo, voiceChannel = null) {
     const entry = {
       title: songInfo.title || 'Unknown',
       url,
-      thumbnail: songInfo.thumbnail || null
+      // A local track has no thumbnail on the web: its cover is published with the stats
+      thumbnail: isLocalTrackUrl(url) ? localCoverStatsPath(url) : (songInfo.thumbnail || null)
     };
 
     const data = loadStats();

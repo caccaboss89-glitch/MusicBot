@@ -9,7 +9,7 @@
  *
  * Each track's cover (the artwork embedded in the file, or else a picture in
  * its folder) is kept as a small JPEG in COVERS_DIR, ready to be uploaded with
- * the messages that show it.
+ * the messages that show it and published with the stats for the stats site.
  */
 
 import { execFile } from 'child_process';
@@ -17,7 +17,7 @@ import { createHash } from 'crypto';
 import fsSync from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
-import { LOCAL_MUSIC_DIR } from '../../config/index.js';
+import { DATA_DIR, LOCAL_MUSIC_DIR, LOCAL_TEMP_DIR } from '../../config/index.js';
 import { LOCAL_TRACK_PREFIX, isLocalTrackUrl } from './sanitize.js';
 
 // Only these are handed to ffprobe: whatever else sits in a folder (covers,
@@ -34,10 +34,13 @@ const FFPROBE_MAX_BUFFER = 1024 * 1024;
 const PROBE_CONCURRENCY = 4;
 const COVER_CONCURRENCY = 2;
 
-// Hidden, so listLocalFolders() never offers it for import
-const COVERS_DIR = path.join(LOCAL_MUSIC_DIR, '.covers');
+// Under DATA_DIR because scripts/push-stats.js versions it with the stats: the
+// stats site has no other way to reach a local track's cover (see
+// localCoverStatsPath()).
+const COVERS_DIR_NAME = 'covers';
+const COVERS_DIR = path.join(DATA_DIR, COVERS_DIR_NAME);
 // Longest side of a stored cover. Discord shows embed thumbnails at 80 px, so
-// this is plenty, and keeps each upload around 20 KB.
+// this is plenty, and keeps each file within a few tens of KB.
 const COVER_SIZE_PX = 320;
 
 /**
@@ -227,8 +230,11 @@ async function ensureCover(relative) {
 
   try {
     await fs.mkdir(COVERS_DIR, { recursive: true });
-    // Rendered aside and renamed, so a message never uploads a half-written file
-    const tmpPath = coverPath.replace(/\.jpg$/, '.tmp.jpg');
+    await fs.mkdir(LOCAL_TEMP_DIR, { recursive: true });
+    // Rendered aside and renamed, so a message never uploads a half-written
+    // file. Aside means LOCAL_TEMP_DIR: a render cut short by a crash is swept
+    // from there, instead of lingering in COVERS_DIR and being published.
+    const tmpPath = path.join(LOCAL_TEMP_DIR, coverFileName(relative));
     let rendered = await renderCover(trackPath, tmpPath);
     if (!rendered) {
       const folderImage = await firstFolderImage(path.dirname(trackPath));
@@ -263,6 +269,17 @@ function localCoverName(url) {
  */
 function localCoverPath(name) {
   return path.join(COVERS_DIR, path.basename(name));
+}
+
+/**
+ * Thumbnail the stats record for a local track: its cover's path relative to
+ * DATA_DIR, which the stats site resolves against the published data folder.
+ * @param {string} url - Song url
+ * @returns {string|null} null for anything that is not a local track with a cover
+ */
+function localCoverStatsPath(url) {
+  const name = localCoverName(url);
+  return name ? `${COVERS_DIR_NAME}/${name}` : null;
 }
 
 // ─── Folders ────────────────────────────────────────────────
@@ -376,5 +393,6 @@ export {
   ensureLocalCovers,
   localCoverName,
   localCoverPath,
+  localCoverStatsPath,
   readLocalLyrics
 };
