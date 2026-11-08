@@ -272,7 +272,6 @@ export const queuePlaceholder = (songsInQueue) => `📜 Prossime in coda (${song
 // ─── Playlist action modals ────────────────────────────────────
 export const ACTION_TITLE = '⚡ Azioni Playlist';
 export const PLAY_BUTTON = 'Riproduci';
-export const SHUFFLE_PLAY_BUTTON = 'Casuale';
 export const REMOVE_BUTTON = 'Rimuovi';
 export const BACK_MODAL_BUTTON = 'Indietro';
 
