@@ -24,6 +24,7 @@ import {
   userPlaylistTitle,
   paginationFooter,
   PLAY_BUTTON,
+  SHUFFLE_PLAY_BUTTON,
   SELECT_PLAYLIST_PLACEHOLDER,
   CREATE_BUTTON,
   DELETE_BUTTON,
@@ -156,10 +157,11 @@ function generatePlaylistView(type, userId, page, playlistName = null) {
     const plNames = getUserPlaylistNames(db, userId);
     const navId = currentPlName; // playlist name in customId
 
-    // Row 2: Navigation and Play All
+    // Row 2: Navigation and Play All (in order or shuffled)
     components.push(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`plist_prev_likes_${navId}_${page}`).setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`plist_playall_likes_${navId}`).setEmoji('🚀').setLabel(PLAY_BUTTON).setStyle(ButtonStyle.Success).setDisabled(totalItems === 0),
+      new ButtonBuilder().setCustomId(`plist_shuffleall_likes_${navId}`).setEmoji('🔀').setLabel(SHUFFLE_PLAY_BUTTON).setStyle(ButtonStyle.Primary).setDisabled(totalItems === 0),
       new ButtonBuilder().setCustomId(`plist_next_likes_${navId}_${page}`).setEmoji('➡️').setStyle(ButtonStyle.Secondary)
     ));
 
@@ -186,10 +188,11 @@ function generatePlaylistView(type, userId, page, playlistName = null) {
       new ButtonBuilder().setCustomId(`plist_search_likes_${navId}`).setEmoji('🔍').setStyle(ButtonStyle.Primary).setDisabled(totalItems === 0)
     ));
   } else {
-    // Row 2: Navigation, Play All, and Search
+    // Row 2: Navigation, Play All (in order or shuffled), and Search
     components.push(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`plist_prev_${type}_${page}`).setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`plist_playall_${type}`).setEmoji('🚀').setLabel(PLAY_BUTTON).setStyle(ButtonStyle.Success).setDisabled(totalItems === 0),
+      new ButtonBuilder().setCustomId(`plist_shuffleall_${type}`).setEmoji('🔀').setLabel(SHUFFLE_PLAY_BUTTON).setStyle(ButtonStyle.Primary).setDisabled(totalItems === 0),
       new ButtonBuilder().setCustomId(`plist_next_${type}_${page}`).setEmoji('➡️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('plist_search_server').setEmoji('🔍').setStyle(ButtonStyle.Primary).setDisabled(totalItems === 0)
     ));

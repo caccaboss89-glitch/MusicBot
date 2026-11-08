@@ -176,10 +176,12 @@ export const playlistCreated = (name) => `✅ Playlist **${name}** creata! Ora �
 export const playlistRenamed = (oldName, newName) => `✅ Playlist rinominata: **${oldName}** → **${newName}**`;
 
 /**
- * @param {number} count - Number of songs added to the playlist
+ * @param {number} count - Number of songs added from the playlist to the queue
+ * @param {boolean} shuffled - Whether they were queued in random order
  * @returns {string}
  */
-export const playlistSongsAdded = (count) => `✅ Aggiunte ${count} canzoni dalla playlist.`;
+export const playlistSongsAdded = (count, shuffled) =>
+  `✅ Aggiunte ${count} canzoni dalla playlist${shuffled ? ' in ordine casuale' : ''}.`;
 
 /**
  * @param {string} plName - Playlist name
@@ -270,6 +272,7 @@ export const queuePlaceholder = (songsInQueue) => `📜 Prossime in coda (${song
 // ─── Playlist action modals ────────────────────────────────────
 export const ACTION_TITLE = '⚡ Azioni Playlist';
 export const PLAY_BUTTON = 'Riproduci';
+export const SHUFFLE_PLAY_BUTTON = 'Casuale';
 export const REMOVE_BUTTON = 'Rimuovi';
 export const BACK_MODAL_BUTTON = 'Indietro';
 

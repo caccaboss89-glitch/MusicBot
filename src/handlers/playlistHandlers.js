@@ -162,9 +162,10 @@ async function handlePlaylist(interaction, serverQueue, guildId, customId, deps)
     return true;
   }
 
-  // --- Playlist: play all ---
-  if (customId && customId.startsWith('plist_playall_')) {
+  // --- Playlist: play all, in playlist order or shuffled ---
+  if (customId && (customId.startsWith('plist_playall_') || customId.startsWith('plist_shuffleall_'))) {
     const parts = customId.split('_');
+    const shuffled = parts[1] === 'shuffleall';
     const type = parts[2];
     const db = loadDatabase();
     let items;
@@ -186,9 +187,11 @@ async function handlePlaylist(interaction, serverQueue, guildId, customId, deps)
     }
 
     const toAdd = accepted.map(s => ({ ...s, requester: interaction.user.id }));
-    for (let i = toAdd.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [toAdd[i], toAdd[j]] = [toAdd[j], toAdd[i]];
+    if (shuffled) {
+      for (let i = toAdd.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [toAdd[i], toAdd[j]] = [toAdd[j], toAdd[i]];
+      }
     }
     clearFinishedQueue(serverQueue);
     toAdd.forEach(s => serverQueue.songs.push(s));
@@ -201,7 +204,7 @@ async function handlePlaylist(interaction, serverQueue, guildId, customId, deps)
       if (serverQueue.dashboardMessage) serverQueue.dashboardMessage.edit({ components: createDashboardComponents(serverQueue) }).catch(() => { });
     }
     const notice = rejectedSongsNotice(tooLong, live, maxMinutes);
-    await safeReply(interaction, { content: playlistSongsAdded(toAdd.length) + notice, flags: MessageFlags.Ephemeral });
+    await safeReply(interaction, { content: playlistSongsAdded(toAdd.length, shuffled) + notice, flags: MessageFlags.Ephemeral });
     return true;
   }
 
