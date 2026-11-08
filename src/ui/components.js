@@ -11,7 +11,7 @@ import {
   MessageFlags,
   EmbedBuilder
 } from 'discord.js';
-import { sanitizeTitle, areSameSong } from '../utils/sanitize.js';
+import { sanitizeTitle, areSameSong, songLinkUrl } from '../utils/sanitize.js';
 import { getCurrentSong, getPlayingIndex, isValidSong } from '../queue/QueueManager.js';
 import { loadDatabase, getUserData, getUserPlaylistNames } from '../database/playlists.js';
 import { PLAYLIST_PAGE_SIZE, DEFAULT_PLAYLIST_NAME } from '../../config/index.js';
@@ -42,6 +42,19 @@ import {
 const SELECT_LABEL_MAX = 50;   // Discord truncates option labels beyond this
 const LINK_TITLE_MAX = 60;     // Keeps list descriptions readable
 const QUEUE_MENU_MAX = 25;     // Discord allows at most 25 options per select menu
+
+/**
+ * One line of a playlist listing: the title links to the song's page, except
+ * for local tracks, which have none and are listed as plain text.
+ * @param {number} position - 1-based position in the full playlist
+ * @param {object} song
+ * @returns {string}
+ */
+function songListLine(position, song) {
+  const title = sanitizeTitle(song.title).substring(0, LINK_TITLE_MAX);
+  const link = songLinkUrl(song.url);
+  return `**${position}.** ${link ? `[${title}](${link})` : title}`;
+}
 
 /**
  * Wraps a page index so that going before the first page lands on the last one.
@@ -108,7 +121,7 @@ function generatePlaylistView(type, userId, page, playlistName = null) {
   const currentItems = items.slice(start, start + PLAYLIST_PAGE_SIZE);
 
   const description = currentItems.length > 0
-    ? currentItems.map((s, i) => `**${start + i + 1}.** [${sanitizeTitle(s.title).substring(0, LINK_TITLE_MAX)}](${s.url})`).join('\n')
+    ? currentItems.map((s, i) => songListLine(start + i + 1, s)).join('\n')
     : NO_SAVED_SONGS;
 
   const embed = new EmbedBuilder()
@@ -288,7 +301,7 @@ function generateSearchResultsView(type, userId, query, page, playlistName = nul
   const currentResults = matchedItems.slice(start, start + PLAYLIST_PAGE_SIZE);
 
   const description = currentResults.length > 0
-    ? currentResults.map(r => `**${r.originalIndex + 1}.** [${sanitizeTitle(r.song.title).substring(0, LINK_TITLE_MAX)}](${r.song.url})`).join('\n')
+    ? currentResults.map(r => songListLine(r.originalIndex + 1, r.song)).join('\n')
     : NO_SEARCH_RESULTS;
 
   const truncatedQuery = query.length > 30 ? query.substring(0, 30) + '…' : query;

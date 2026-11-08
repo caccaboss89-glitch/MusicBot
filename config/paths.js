@@ -76,6 +76,12 @@ export const RUST_ENGINE_PATH = path.join(ROOT_DIR, 'audio_engine', 'target', 'r
 // --- DIRECTORY PATHS ---
 export const LOCAL_TEMP_DIR = path.join(ROOT_DIR, 'temp');
 export const DATA_DIR = path.join(ROOT_DIR, 'data');
+// Audio files played in place of YouTube videos (src/utils/localTracks.js).
+// Never versioned: they are the users' own copies of the tracks. Overridable
+// with LOCAL_MUSIC_DIR to keep them out of the project folder.
+export const LOCAL_MUSIC_DIR = process.env.LOCAL_MUSIC_DIR && process.env.LOCAL_MUSIC_DIR.trim()
+  ? path.resolve(process.env.LOCAL_MUSIC_DIR.trim())
+  : path.join(ROOT_DIR, 'music');
 
 // --- YT-DLP UTILITY FUNCTIONS ---
 /**

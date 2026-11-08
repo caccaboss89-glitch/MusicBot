@@ -10,9 +10,12 @@
  * Uses native `https` module (no extra dependencies): the request goes out
  * directly, it is never routed through any yt-dlp proxy setting.
  * If the title doesn't include the artist, uses YouTube oEmbed on the video link.
+ * Local tracks are first looked up in the lyrics embedded in the file itself.
  */
 
 import https from 'https';
+import { isLocalTrackUrl } from './sanitize.js';
+import { readLocalLyrics } from './localTracks.js';
 
 const LRCLIB_HOST = 'lrclib.net';
 const YOUTUBE_HOST = 'www.youtube.com';
@@ -116,7 +119,9 @@ async function resolveTrackInfo(song) {
   let track = fromTitle.track;
   let artist = fromTitle.artist || cleanArtist(song.author || song.uploader || '');
 
-  const needsOembed = song.url && (
+  // A local track has no video page to ask: its title already carries the
+  // artist whenever the file is tagged with one.
+  const needsOembed = song.url && !isLocalTrackUrl(song.url) && (
     !artist ||
     artist.length < 3 ||
     artist.toLowerCase() === 'various artists'
@@ -156,7 +161,8 @@ function extractLyrics(record) {
 
 /**
  * Retrieves song lyrics.
- * Strategy: resolve artist/title → exact match /api/get → targeted search.
+ * Strategy: lyrics embedded in a local track → resolve artist/title → exact
+ * match /api/get → targeted search.
  * Avoids title-only searches when artist is missing (risk of wrong lyrics).
  *
  * @param {{title: string, url?: string, duration?: number}} song
@@ -167,6 +173,12 @@ async function getLyrics(song) {
 
   const cacheKey = song.url || song.title;
   if (_cache.has(cacheKey)) return _cache.get(cacheKey);
+
+  const embedded = await readLocalLyrics(song.url);
+  if (embedded) {
+    _setCache(cacheKey, embedded);
+    return embedded;
+  }
 
   const { artist, track } = await resolveTrackInfo(song);
   if (!track) return null;

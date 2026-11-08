@@ -1,6 +1,7 @@
 //! Environment-driven configuration and audio format constants.
 
 use std::env;
+use std::path::PathBuf;
 
 pub const SAMPLE_RATE: usize = 48000;
 pub const CHANNELS: usize = 2;
@@ -37,6 +38,15 @@ pub fn get_base_path() -> String {
         }
     }
     ".".to_string()
+}
+
+/// Folder holding the local tracks. Node.js always passes LOCAL_MUSIC_DIR; the
+/// fallback mirrors its own default (<root>/music) for hand-started binaries.
+pub fn get_local_music_dir() -> PathBuf {
+    match env_opt("LOCAL_MUSIC_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(get_base_path()).join("music"),
+    }
 }
 
 pub fn get_download_watchdog_secs() -> u64 {

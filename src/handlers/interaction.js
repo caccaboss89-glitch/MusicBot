@@ -105,14 +105,18 @@ async function handleYtMix(interaction, serverQueue, guildId, deps) {
   const setStatus = (content) => statusMsg ? statusMsg.edit({ content }).catch(() => { }) : Promise.resolve();
 
   try {
+    // Only a YouTube video can seed a mix: local tracks have none to start from
+    const hasVideoId = (song) => !!getYoutubeId(song.url);
     const db = loadDatabase();
     const currentSong = getCurrentSong(serverQueue);
-    const seedSource = db.server.length > 0 ? db.server : (currentSong ? [currentSong] : []);
+    const savedSeeds = db.server.filter(hasVideoId);
+    const seedSource = savedSeeds.length > 0
+      ? savedSeeds
+      : (currentSong && hasVideoId(currentSong) ? [currentSong] : []);
     if (seedSource.length === 0) return await setStatus(msg.MIX_NEEDS_SEED);
 
     const randomSong = seedSource[Math.floor(Math.random() * seedSource.length)];
     const videoId = getYoutubeId(randomSong.url);
-    if (!videoId) throw new Error('Invalid video ID');
 
     const songsFound = await getVideoInfo(`https://www.youtube.com/watch?v=${videoId}&list=RD${videoId}`);
     if (!songsFound || songsFound.length === 0) return await setStatus(msg.MIX_NO_RESULTS);
@@ -361,6 +365,17 @@ export default function registerInteractionHandlers(client, deps) {
         const cmd = commands[interaction.commandName];
         if (cmd && typeof cmd.execute === 'function') {
           try { await cmd.execute(interaction, deps); } catch (e) { console.error('Command execute error:', e); }
+        }
+        return;
+      }
+
+      // Suggestions while an option is being typed: only commands that declare
+      // autocompleted options export a handler for them
+      if (interaction.isAutocomplete()) {
+        const commands = await import('../commands/index.js');
+        const cmd = commands[interaction.commandName];
+        if (cmd && typeof cmd.autocomplete === 'function') {
+          try { await cmd.autocomplete(interaction); } catch (e) { console.error('Command autocomplete error:', e); }
         }
         return;
       }

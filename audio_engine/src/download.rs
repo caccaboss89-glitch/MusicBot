@@ -1,5 +1,7 @@
-//! Download and decode pipeline: yt-dlp streams the audio, ffmpeg decodes it to
-//! PCM, and the samples are pushed to the owning deck over a channel.
+//! Download and decode pipeline: ffmpeg decodes the track to PCM, and the
+//! samples are pushed to the owning deck over a channel. A YouTube track reaches
+//! ffmpeg through yt-dlp, which streams it to ffmpeg's stdin; a local track is a
+//! file ffmpeg opens itself.
 
 use anyhow::{anyhow, Result};
 use byteorder::{ReadBytesExt, LE}; // Essential for reading audio
@@ -8,16 +10,22 @@ use crossbeam_channel::Sender;
 use libc;
 use std::env;
 use std::io::{self, BufRead, BufReader};
-use std::process::{Command as ProcessCommand, Stdio};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::config::{
-    default_ytdlp_cookie_browser, env_opt, get_base_path, get_download_watchdog_secs, CHANNELS,
-    SAMPLE_RATE,
+    default_ytdlp_cookie_browser, env_opt, get_base_path, get_download_watchdog_secs,
+    get_local_music_dir, CHANNELS, SAMPLE_RATE,
 };
 use crate::protocol::send_log;
+
+/// Prefix of the songs that are audio files on this machine rather than YouTube
+/// videos, followed by their '/'-separated path inside the local music folder.
+/// Mirrored from LOCAL_TRACK_PREFIX in src/utils/sanitize.js.
+const LOCAL_TRACK_PREFIX: &str = "local:";
 
 /// First `max` characters of a URL, cut on a character boundary.
 /// Slicing a String by byte index panics in the middle of a multi-byte
@@ -26,19 +34,61 @@ fn url_preview(url: &str, max: usize) -> String {
     url.chars().take(max).collect()
 }
 
-pub fn download_and_decode_advanced(
-    url: &str,
-    tx: Sender<Vec<f32>>,
-    cancel: Arc<AtomicBool>,
-    deck_name: &str,
-) -> Result<()> {
-    // Direct streaming flow:
-    // 1. yt-dlp downloads/streams audio to stdout
-    // 2. yt-dlp's stdout is connected to ffmpeg's stdin
-    // 3. ffmpeg decodes and returns PCM
+/// Where ffmpeg reads the track from.
+enum Source {
+    /// yt-dlp streaming the track to ffmpeg's stdin. The tail of its stderr is
+    /// kept for the diagnostics printed when no audio arrives.
+    YtDlp {
+        child: Child,
+        stderr_tail: Arc<Mutex<Vec<String>>>,
+        proxy_url: Option<String>,
+    },
+    /// An audio file ffmpeg opens itself.
+    LocalFile(PathBuf),
+}
 
-    send_log("info", &format!("Streaming: {}", url_preview(url, 60)));
+impl Source {
+    fn ytdlp_pid(&self) -> Option<u32> {
+        match self {
+            Source::YtDlp { child, .. } => Some(child.id()),
+            Source::LocalFile(_) => None,
+        }
+    }
 
+    /// Kills yt-dlp, when there is one. Reaping it is left to `wait`.
+    fn kill(&mut self) {
+        if let Source::YtDlp { child, .. } = self {
+            let _ = child.kill();
+        }
+    }
+
+    fn wait(&mut self) {
+        if let Source::YtDlp { child, .. } = self {
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Path of a local track inside `music_dir`, or None when `url` is not one.
+/// Only plain path segments are accepted: an absolute path or a `..` would let
+/// a stored url reach files outside the music folder.
+fn local_track_path(url: &str, music_dir: &Path) -> Option<Result<PathBuf>> {
+    let relative = url.strip_prefix(LOCAL_TRACK_PREFIX)?;
+    let segments = Path::new(relative);
+    let plain = !relative.is_empty()
+        && segments
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+    Some(if plain {
+        Ok(music_dir.join(segments))
+    } else {
+        Err(anyhow!("Invalid local track path: {}", relative))
+    })
+}
+
+/// Starts yt-dlp streaming `url` to its stdout, and a thread that keeps the
+/// tail of its stderr and reports the lines that look like failures.
+fn spawn_ytdlp(url: &str, cancel: &Arc<AtomicBool>) -> Result<Source> {
     // yt-dlp runs through PYTHON_BIN, the same interpreter Node uses for its own
     // metadata calls. The zipapp in bin/ is only a fallback: its shebang picks
     // the system python3, which is a different install with a different yt-dlp
@@ -68,7 +118,6 @@ pub fn download_and_decode_advanced(
         .arg("--retries").arg("5")
         .arg("--fragment-retries").arg("5")
         .arg("--concurrent-fragments").arg("1")
-        .arg("--js-runtimes").arg("node")
         .arg("--impersonate").arg("chrome");
 
     yt_dlp_cmd.env("PATH", env::var("PATH").unwrap_or_default());
@@ -132,7 +181,7 @@ pub fn download_and_decode_advanced(
     );
     yt_dlp_cmd.arg("--extractor-args").arg(&extractor_args);
 
-    let mut yt_dlp_child = yt_dlp_cmd
+    let mut child = yt_dlp_cmd
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -140,18 +189,14 @@ pub fn download_and_decode_advanced(
         .spawn()
         .map_err(|e| anyhow!("Failed to spawn yt-dlp: {}", e))?;
 
-    let yt_dlp_stdout = yt_dlp_child
-        .stdout
-        .take()
-        .ok_or(anyhow!("Failed to open yt-dlp stdout"))?;
-    let yt_dlp_stderr = yt_dlp_child
-        .stderr
-        .take()
-        .ok_or(anyhow!("Failed to open yt-dlp stderr"))?;
+    let Some(yt_dlp_stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(anyhow!("Failed to open yt-dlp stderr"));
+    };
 
-    let stderr_lines: Arc<std::sync::Mutex<Vec<String>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
-    let stderr_lines_cap = stderr_lines.clone();
+    let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let stderr_tail_cap = stderr_tail.clone();
     let cancel_stderr_yt = cancel.clone();
     thread::spawn(move || {
         let reader = BufReader::new(yt_dlp_stderr);
@@ -164,7 +209,7 @@ pub fn download_and_decode_advanced(
                 if trimmed.is_empty() {
                     continue;
                 }
-                if let Ok(mut buf) = stderr_lines_cap.lock() {
+                if let Ok(mut buf) = stderr_tail_cap.lock() {
                     if buf.len() >= 40 {
                         buf.remove(0);
                     }
@@ -183,18 +228,63 @@ pub fn download_and_decode_advanced(
         }
     });
 
-    // Uses ffmpeg from system PATH
-    let ffmpeg_path = "ffmpeg";
+    Ok(Source::YtDlp {
+        child,
+        stderr_tail,
+        proxy_url,
+    })
+}
 
-    // Launches ffmpeg on the raw stream provided by yt-dlp.
-    let mut ffmpeg_child = ProcessCommand::new(ffmpeg_path)
+pub fn download_and_decode_advanced(
+    url: &str,
+    tx: Sender<Vec<f32>>,
+    cancel: Arc<AtomicBool>,
+    deck_name: &str,
+) -> Result<()> {
+    // Direct streaming flow:
+    // 1. the source: yt-dlp streaming a YouTube track to its stdout, connected
+    //    to ffmpeg's stdin, or a local file ffmpeg reads itself
+    // 2. ffmpeg decodes it and returns PCM on its stdout
+    // 3. the samples are read here and sent to the deck in ~20ms chunks
+    let mut source = match local_track_path(url, &get_local_music_dir()) {
+        Some(path) => {
+            let path = path?;
+            if !path.is_file() {
+                return Err(anyhow!("Local track not found: {}", path.display()));
+            }
+            send_log("info", &format!("Local track: {}", path.display()));
+            Source::LocalFile(path)
+        }
+        None => {
+            send_log("info", &format!("Streaming: {}", url_preview(url, 60)));
+            spawn_ytdlp(url, &cancel)?
+        }
+    };
+
+    // Uses ffmpeg from system PATH
+    let mut ffmpeg_cmd = ProcessCommand::new("ffmpeg");
+    ffmpeg_cmd
         .arg("-loglevel")
         .arg("error")
         .arg("-hide_banner")
         .arg("-fflags")
         .arg("+discardcorrupt")
-        .arg("-i")
-        .arg("pipe:0")
+        .arg("-i");
+    match &mut source {
+        Source::YtDlp { child, .. } => {
+            let Some(yt_dlp_stdout) = child.stdout.take() else {
+                source.kill();
+                source.wait();
+                return Err(anyhow!("Failed to open yt-dlp stdout"));
+            };
+            ffmpeg_cmd.arg("pipe:0").stdin(yt_dlp_stdout);
+        }
+        Source::LocalFile(path) => {
+            ffmpeg_cmd.arg(path.as_os_str()).stdin(Stdio::null());
+        }
+    }
+
+    let mut ffmpeg_child = match ffmpeg_cmd
         .arg("-vn")
         .arg("-ac")
         .arg("2")
@@ -207,20 +297,27 @@ pub fn download_and_decode_advanced(
         .arg("-acodec")
         .arg("pcm_s16le")
         .arg("-")
-        .stdin(yt_dlp_stdout)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| anyhow!("Failed to spawn ffmpeg: {}", e))?;
+    {
+        Ok(child) => child,
+        Err(e) => {
+            // Nothing would ever read what yt-dlp downloads
+            source.kill();
+            source.wait();
+            return Err(anyhow!("Failed to spawn ffmpeg: {}", e));
+        }
+    };
 
-    let stdout = ffmpeg_child
-        .stdout
-        .take()
-        .ok_or(anyhow!("Failed to open ffmpeg stdout"))?;
-    let stderr = ffmpeg_child
-        .stderr
-        .take()
-        .ok_or(anyhow!("Failed to open ffmpeg stderr"))?;
+    let (Some(stdout), Some(stderr)) = (ffmpeg_child.stdout.take(), ffmpeg_child.stderr.take())
+    else {
+        source.kill();
+        let _ = ffmpeg_child.kill();
+        source.wait();
+        let _ = ffmpeg_child.wait();
+        return Err(anyhow!("Failed to open ffmpeg stdout/stderr"));
+    };
 
     // Error log handling thread - cancel-aware
     let cancel_stderr_ff = cancel.clone();
@@ -251,9 +348,9 @@ pub fn download_and_decode_advanced(
     // ── Download watchdog ─────────────────────────────
     // Watches the WHOLE download, not just its first byte: a stream that dies
     // half way through leaves read_i16 blocked forever, and with it this thread,
-    // yt-dlp and ffmpeg. Killing the two processes unblocks the read (EOF).
+    // yt-dlp and ffmpeg. Killing the processes unblocks the read (EOF).
     // It also reacts to cancellation, which a blocked read cannot observe.
-    let yt_dlp_pid = yt_dlp_child.id();
+    let yt_dlp_pid = source.ytdlp_pid();
     let ffmpeg_pid = ffmpeg_child.id();
     let cancel_wd = cancel.clone();
     let stream_start = std::time::Instant::now();
@@ -294,26 +391,26 @@ pub fn download_and_decode_advanced(
             return;
         }
 
-        send_log("error", &format!("⏰ [Deck {}] Download watchdog: {}, killing yt-dlp (PID {}) + ffmpeg (PID {})",
-            deck_name_wd, reason, yt_dlp_pid, ffmpeg_pid));
-        #[cfg(windows)]
-        {
-            // /F = force, /T = tree (kills sub-processes too)
-            let _ = ProcessCommand::new("taskkill")
-                .args(["/F", "/T", "/PID", &yt_dlp_pid.to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = ProcessCommand::new("taskkill")
-                .args(["/F", "/T", "/PID", &ffmpeg_pid.to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        #[cfg(not(windows))]
-        unsafe {
-            libc::kill(yt_dlp_pid as i32, libc::SIGKILL);
-            libc::kill(ffmpeg_pid as i32, libc::SIGKILL);
+        let targets = match yt_dlp_pid {
+            Some(pid) => format!("yt-dlp (PID {}) + ffmpeg (PID {})", pid, ffmpeg_pid),
+            None => format!("ffmpeg (PID {})", ffmpeg_pid),
+        };
+        send_log("error", &format!("⏰ [Deck {}] Download watchdog: {}, killing {}",
+            deck_name_wd, reason, targets));
+        for pid in yt_dlp_pid.into_iter().chain(std::iter::once(ffmpeg_pid)) {
+            #[cfg(windows)]
+            {
+                // /F = force, /T = tree (kills sub-processes too)
+                let _ = ProcessCommand::new("taskkill")
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            #[cfg(not(windows))]
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
         }
     });
 
@@ -383,34 +480,51 @@ pub fn download_and_decode_advanced(
                         let _ = tx.send(std::mem::take(&mut buffer));
                     }
                     if total_samples == 0 {
-                        send_log(
-                            "error",
-                            "❌ CRITICAL: 0 samples downloaded - yt-dlp or ffmpeg failed!",
-                        );
-                        send_log("error", "Check: (1) yt-dlp is installed correctly");
-                        send_log(
-                            "error",
-                            "Check: (2) the YouTube URL is valid and reachable",
-                        );
-                        send_log(
-                            "error",
-                            &format!(
-                                "Check: (3) outbound network reachable (proxy: {})",
-                                proxy_url.as_deref().unwrap_or("direct")
-                            ),
-                        );
-                        if let Ok(buf) = stderr_lines.lock() {
-                            if !buf.is_empty() {
-                                send_log("error", "Last yt-dlp stderr messages:");
-                                for line in buf.iter().rev().take(8).rev() {
-                                    send_log("error", &format!("[yt-dlp] {}", line));
+                        match &source {
+                            Source::YtDlp {
+                                stderr_tail,
+                                proxy_url,
+                                ..
+                            } => {
+                                send_log(
+                                    "error",
+                                    "❌ CRITICAL: 0 samples downloaded - yt-dlp or ffmpeg failed!",
+                                );
+                                send_log("error", "Check: (1) yt-dlp is installed correctly");
+                                send_log(
+                                    "error",
+                                    "Check: (2) the YouTube URL is valid and reachable",
+                                );
+                                send_log(
+                                    "error",
+                                    &format!(
+                                        "Check: (3) outbound network reachable (proxy: {})",
+                                        proxy_url.as_deref().unwrap_or("direct")
+                                    ),
+                                );
+                                if let Ok(buf) = stderr_tail.lock() {
+                                    if !buf.is_empty() {
+                                        send_log("error", "Last yt-dlp stderr messages:");
+                                        for line in buf.iter().rev().take(8).rev() {
+                                            send_log("error", &format!("[yt-dlp] {}", line));
+                                        }
+                                    }
                                 }
+                            }
+                            Source::LocalFile(path) => {
+                                send_log(
+                                    "error",
+                                    &format!(
+                                        "❌ CRITICAL: 0 samples decoded - ffmpeg could not read {}",
+                                        path.display()
+                                    ),
+                                );
                             }
                         }
                     } else if audio_seconds < 10 {
                         // PREMATURE TERMINATION - important to log
                         send_log("error", &format!("⚠️ PREMATURE STREAM END: only {} seconds of audio after {}ms of streaming!", audio_seconds, stream_duration_ms));
-                        send_log("error", "This likely indicates that yt-dlp or ffmpeg failed mid-stream (possible Opus codec issue)");
+                        send_log("error", "This likely indicates that the source or ffmpeg failed mid-stream (possible Opus codec issue)");
                     } else {
                         send_log(
                             "debug",
@@ -421,7 +535,7 @@ pub fn download_and_decode_advanced(
                         );
                     }
                 } else {
-                    // Actual read error (e.g. yt-dlp crashed or pipe broken)
+                    // Actual read error (e.g. a process crashed or the pipe broke)
                     send_log(
                         "error",
                         &format!(
@@ -431,7 +545,7 @@ pub fn download_and_decode_advanced(
                     );
                     send_log(
                         "error",
-                        "This means the yt-dlp/ffmpeg pipe is broken or crashed",
+                        "This means the decoding pipeline is broken or crashed",
                     );
                     // If it's a broken pipe error, it could be due to process issues
                     if total_samples > 0 {
@@ -454,7 +568,7 @@ pub fn download_and_decode_advanced(
     // If canceled, kill processes immediately to free resources and
     // prevent concurrent downloads of the same URL from blocking each other
     if cancelled {
-        let _ = yt_dlp_child.kill();
+        source.kill();
         let _ = ffmpeg_child.kill();
     } else {
         // Sends remaining data only if NOT canceled
@@ -464,8 +578,34 @@ pub fn download_and_decode_advanced(
     }
 
     // Wait for processes to terminate (after kill it's immediate)
-    let _ = yt_dlp_child.wait();
+    source.wait();
     let _ = ffmpeg_child.wait();
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_urls_are_not_local_tracks() {
+        let dir = Path::new("music");
+        assert!(local_track_path("https://www.youtube.com/watch?v=abc", dir).is_none());
+    }
+
+    #[test]
+    fn local_tracks_resolve_inside_the_music_folder() {
+        let dir = Path::new("music");
+        let path = local_track_path("local:Cura/Don't cry.m4a", dir).unwrap().unwrap();
+        assert_eq!(path, dir.join("Cura").join("Don't cry.m4a"));
+    }
+
+    #[test]
+    fn local_tracks_never_leave_the_music_folder() {
+        let dir = Path::new("music");
+        for url in ["local:", "local:../secret.m4a", "local:Cura/../../secret.m4a", "local:/etc/passwd"] {
+            assert!(local_track_path(url, dir).unwrap().is_err(), "accepted {}", url);
+        }
+    }
 }

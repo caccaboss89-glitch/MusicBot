@@ -118,7 +118,7 @@ export const lyricsHeader = (title) => `📜 **${title}**\n\n`;
 
 // ─── YouTube Mix ────────────────────────────────────────────
 export const MIX_GENERATING = '✨ **Generazione YouTube Mix in corso...**';
-export const MIX_NEEDS_SEED = '❌ Serve almeno una canzone salvata o in riproduzione per generare un Mix!';
+export const MIX_NEEDS_SEED = '❌ Serve almeno una canzone di YouTube salvata o in riproduzione per generare un Mix!';
 export const MIX_NO_RESULTS = '❌ Nessuna canzone trovata nel Mix.';
 export const MIX_ERROR = '❌ Errore durante la generazione del Mix.';
 
@@ -314,6 +314,27 @@ export const CANCEL_BUTTON = 'Annulla';
 // ─── Add song modal ───────────────────────────────────────────
 export const ADD_SONG_MODAL_TITLE = 'Aggiungi canzone';
 export const ADD_SONG_INPUT_LABEL = 'Link o nome';
+
+// ─── Local tracks import (/importa) ──────────────────────────
+export const LOCAL_FOLDER_NOT_FOUND = '❌ Cartella non trovata: scegline una tra quelle suggerite.';
+export const LOCAL_FOLDER_EMPTY = '❌ Nessun file audio leggibile in questa cartella.';
+
+/**
+ * Outcome of an import into a personal playlist.
+ * @param {string} plName - Destination playlist
+ * @param {number} added - Tracks added
+ * @param {number} alreadyPresent - Tracks skipped because already in the playlist
+ * @param {number} unreadable - Audio files that could not be read
+ * @returns {string}
+ */
+export const localTracksImported = (plName, added, alreadyPresent, unreadable) => {
+  let text = `✅ Importate **${added}** canzoni in **${plName}**. Ora è la tua playlist attiva.`;
+  if (alreadyPresent > 0) text += `
+ℹ️ ${alreadyPresent} erano già presenti.`;
+  if (unreadable > 0) text += `
+⚠️ ${unreadable} file non leggibili.`;
+  return text;
+};
 
 // ─── YouTube / Video info ────────────────────────────────────
 export const UNKNOWN_TITLE = 'Titolo sconosciuto';

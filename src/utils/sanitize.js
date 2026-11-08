@@ -83,13 +83,38 @@ export function safeJSONParse(filename, defaultData) {
   }
 }
 
+// Songs that are audio files on the bot's machine instead of YouTube videos
+// (src/utils/localTracks.js) have a url made of this prefix and the file's
+// '/'-separated path inside LOCAL_MUSIC_DIR. Mirrored by LOCAL_TRACK_PREFIX in
+// audio_engine/src/download.rs, which plays them.
+export const LOCAL_TRACK_PREFIX = 'local:';
+
+/**
+ * @param {string} url - Song URL
+ * @returns {boolean} true when the song is a local audio file
+ */
+export function isLocalTrackUrl(url) {
+  return typeof url === 'string' && url.startsWith(LOCAL_TRACK_PREFIX);
+}
+
+/**
+ * Address a song can be opened at, for embed titles and masked links.
+ * Discord only accepts http(s) there, and a local track has no page at all.
+ * @param {string} url - Song URL
+ * @returns {string|null} null for local tracks
+ */
+export function songLinkUrl(url) {
+  return isLocalTrackUrl(url) ? null : url;
+}
+
 /**
  * Extracts video ID from a YouTube URL
  * @param {string} url - YouTube URL
- * @returns {string|null} - Video ID or null
+ * @returns {string|null} - Video ID or null (always null for local tracks,
+ *   whose file paths could otherwise look like a "v/<id>" segment)
  */
 export function getYoutubeId(url) {
-  if (!url) return null;
+  if (!url || isLocalTrackUrl(url)) return null;
   const match = url.match(/^.*(?:(?:youtu\.be\/|v\/|vi\/|u\/\w\/|embed\/|shorts\/)|(?:(?:watch)?\?vi?=|&vi?=))([^#&?]*).*/);
   return (match && match[1]) ? match[1] : null;
 }

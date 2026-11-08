@@ -4,7 +4,7 @@
  */
 
 import { EmbedBuilder } from 'discord.js';
-import { displayTitle } from '../utils/sanitize.js';
+import { displayTitle, songLinkUrl } from '../utils/sanitize.js';
 import { getCurrentSong } from '../queue/QueueManager.js';
 import {
   NO_SONGS, ADD_SONGS_TO_START, NOW_PLAYING, REQUESTED_BY,
@@ -40,10 +40,10 @@ function createCurrentSongEmbed(serverQueue) {
   // "🎶 Now Playing" as header (author): the TITLE of the embed becomes the song.
   // Discord does NOT interpret markdown in embed titles, so the title is
   // shown RAW (even with ** or other symbols) without breaking and without visible backslashes,
-  // and is clickable thanks to setURL().
+  // and is clickable thanks to setURL() (local tracks have no page to link).
     .setAuthor({ name: NOW_PLAYING })
     .setTitle(displayTitle(song.title))
-    .setURL(song.url)
+    .setURL(songLinkUrl(song.url))
     .setThumbnail(song.thumbnail)
     .addFields({ name: REQUESTED_BY, value: `<@${song.requester}>`, inline: true });
 
@@ -69,7 +69,7 @@ function createFinishedEmbed(lastSong) {
 
   if (lastSong) {
     // Raw and clickable title (see note in createCurrentSongEmbed): no masked link.
-    embed.setTitle(displayTitle(lastSong.title)).setURL(lastSong.url).setDescription(LAST_PLAYED);
+    embed.setTitle(displayTitle(lastSong.title)).setURL(songLinkUrl(lastSong.url)).setDescription(LAST_PLAYED);
   } else {
     embed.setTitle(NO_SONGS).setDescription(ADD_SONGS_TO_RESTART);
   }
@@ -92,7 +92,7 @@ function createPlaybackErrorEmbed(song, willSkip = true) {
 
   if (song) {
     // Raw and clickable title (see note in createCurrentSongEmbed): no masked link.
-    embed.setTitle(displayTitle(song.title)).setURL(song.url);
+    embed.setTitle(displayTitle(song.title)).setURL(songLinkUrl(song.url));
   } else {
     embed.setTitle(UNKNOWN_SONG);
   }

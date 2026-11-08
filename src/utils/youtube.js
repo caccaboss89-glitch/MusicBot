@@ -4,6 +4,7 @@
 
 import { spawn } from 'child_process';
 import {
+  FALLBACK_THUMBNAIL,
   LOCAL_TEMP_DIR,
   MAX_QUEUE_SIZE,
   VIDEO_DURATION_TIMEOUT_MS,
@@ -38,8 +39,6 @@ const KILL_ESCALATION_MS = 5000;
 // run, so a playlist with hundreds of entries missing a duration could keep a
 // command waiting far longer than its interaction stays valid.
 const MAX_DURATION_LOOKUPS = 60;
-
-const FALLBACK_THUMBNAIL = 'https://i.imgur.com/AfFp7pu.png';
 
 // ─── Global semaphore to limit concurrent yt-dlp processes ──────
 // IMPORTANT: a task holding a slot must never wait for another slot, or a full

@@ -3,6 +3,7 @@ CLAUDE.md
 .env
 logs/
 temp/
+music/
 audio_engine/target/
 audio_engine/Cargo.lock
 package-lock.json
