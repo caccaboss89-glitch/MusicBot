@@ -14,9 +14,6 @@ export const PLAYLIST_PAGE_SIZE = 25;            // Items per page in playlists
 export const MAX_PLAYLIST_NAME_LENGTH = 20;      // Maximum length of personal playlist name
 export const MAX_PLAYLISTS_PER_USER = 25;        // Maximum number of playlists per user
 export const DEFAULT_PLAYLIST_NAME = 'Generale'; // Default personal playlist name
-// Shown for songs that come without a thumbnail of their own (local tracks, or
-// YouTube entries missing one)
-export const FALLBACK_THUMBNAIL = 'https://i.imgur.com/AfFp7pu.png';
 
 // Longest track accepted into the queue. The audio engine buffers every decoded
 // sample of the playing track (48 kHz x 2 ch x 4 bytes = 1.32 GB per hour, per

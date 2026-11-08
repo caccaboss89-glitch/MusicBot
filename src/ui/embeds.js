@@ -3,14 +3,60 @@
  * Functions for creating Discord embeds
  */
 
-import { EmbedBuilder } from 'discord.js';
-import { displayTitle, songLinkUrl } from '../utils/sanitize.js';
+import fs from 'fs';
+import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
+import { displayTitle, songLinkUrl, isLocalTrackUrl } from '../utils/sanitize.js';
+import { localCoverName, localCoverPath } from '../utils/localTracks.js';
 import { getCurrentSong } from '../queue/QueueManager.js';
 import {
   NO_SONGS, ADD_SONGS_TO_START, NOW_PLAYING, REQUESTED_BY,
   QUEUE_FINISHED, QUEUE_FINISHED_HINT, LAST_PLAYED, ADD_SONGS_TO_RESTART,
   UNKNOWN_SONG, PLAYBACK_ERROR_TITLE, PLAYBACK_ERROR_WILL_SKIP, PLAYBACK_ERROR_GAVE_UP
 } from './messages.js';
+
+// How an embed points at a file uploaded with its own message
+const ATTACHMENT_SCHEME = 'attachment://';
+
+/**
+ * Thumbnail of a song. A local track shows its cover, which an embed can only
+ * reference as an attachment of the same message: withCoverFiles() uploads it.
+ * @param {Object} song
+ * @returns {string|null}
+ */
+function songThumbnail(song) {
+  if (!isLocalTrackUrl(song.url)) return song.thumbnail;
+  const cover = localCoverName(song.url);
+  return cover ? ATTACHMENT_SCHEME + cover : null;
+}
+
+/**
+ * Completes a message payload with the cover files its embeds reference.
+ * Every payload holding these embeds must go through here before being sent or
+ * edited in.
+ *
+ * Always returns a new object, with `attachments: []`: on an edit that drops
+ * the files attached before, so a dashboard moving to another song never keeps
+ * the previous cover. discord.js appends the uploaded files to that very array,
+ * which is why the result must not be reused for a second send.
+ * A cover that can no longer be read costs the embed its thumbnail, not the message.
+ * @param {{embeds?: EmbedBuilder[]}} payload
+ * @returns {Object}
+ */
+function withCoverFiles(payload) {
+  const files = [];
+  for (const embed of payload.embeds || []) {
+    const thumbnail = embed.data.thumbnail?.url;
+    if (!thumbnail || !thumbnail.startsWith(ATTACHMENT_SCHEME)) continue;
+    const name = thumbnail.slice(ATTACHMENT_SCHEME.length);
+    try {
+      files.push(new AttachmentBuilder(fs.readFileSync(localCoverPath(name)), { name }));
+    } catch (e) {
+      console.warn(`⚠️ [EMBED] Cover ${name} unreadable, sending without it: ${e.message}`);
+      embed.setThumbnail(null);
+    }
+  }
+  return { ...payload, files, attachments: [] };
+}
 
 /**
  * Creates the current song embed
@@ -44,7 +90,7 @@ function createCurrentSongEmbed(serverQueue) {
     .setAuthor({ name: NOW_PLAYING })
     .setTitle(displayTitle(song.title))
     .setURL(songLinkUrl(song.url))
-    .setThumbnail(song.thumbnail)
+    .setThumbnail(songThumbnail(song))
     .addFields({ name: REQUESTED_BY, value: `<@${song.requester}>`, inline: true });
 
   // Loading footer (set by SkipManager during loading)
@@ -64,7 +110,7 @@ function createFinishedEmbed(lastSong) {
   const embed = new EmbedBuilder()
     .setColor(0x555555)
     .setAuthor({ name: QUEUE_FINISHED })
-    .setThumbnail(lastSong ? lastSong.thumbnail : null)
+    .setThumbnail(lastSong ? songThumbnail(lastSong) : null)
     .setFooter({ text: QUEUE_FINISHED_HINT });
 
   if (lastSong) {
@@ -88,7 +134,7 @@ function createPlaybackErrorEmbed(song, willSkip = true) {
     .setColor(0xE74C3C)
     .setAuthor({ name: PLAYBACK_ERROR_TITLE })
     .setDescription(willSkip ? PLAYBACK_ERROR_WILL_SKIP : PLAYBACK_ERROR_GAVE_UP)
-    .setThumbnail(song ? song.thumbnail : null);
+    .setThumbnail(song ? songThumbnail(song) : null);
 
   if (song) {
     // Raw and clickable title (see note in createCurrentSongEmbed): no masked link.
@@ -103,5 +149,6 @@ function createPlaybackErrorEmbed(song, willSkip = true) {
 export {
   createCurrentSongEmbed,
   createFinishedEmbed,
-  createPlaybackErrorEmbed
+  createPlaybackErrorEmbed,
+  withCoverFiles
 };

@@ -6,12 +6,18 @@
  * file's path inside LOCAL_MUSIC_DIR, and the audio engine decodes the file with
  * ffmpeg directly instead of streaming it through yt-dlp. Files placed straight
  * in LOCAL_MUSIC_DIR, outside any subfolder, are never offered for import.
+ *
+ * Each track's cover (the artwork embedded in the file, or else a picture in
+ * its folder) is kept as a small JPEG in COVERS_DIR, ready to be uploaded with
+ * the messages that show it.
  */
 
 import { execFile } from 'child_process';
+import { createHash } from 'crypto';
+import fsSync from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
-import { FALLBACK_THUMBNAIL, LOCAL_MUSIC_DIR } from '../../config/index.js';
+import { LOCAL_MUSIC_DIR } from '../../config/index.js';
 import { LOCAL_TRACK_PREFIX, isLocalTrackUrl } from './sanitize.js';
 
 // Only these are handed to ffprobe: whatever else sits in a folder (covers,
@@ -19,10 +25,20 @@ import { LOCAL_TRACK_PREFIX, isLocalTrackUrl } from './sanitize.js';
 const AUDIO_EXTENSIONS = new Set([
   '.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aif', '.aiff'
 ]);
+// Pictures used as the cover of the tracks in their folder that embed none
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const FFPROBE_TIMEOUT_MS = 15000;
+const FFMPEG_TIMEOUT_MS = 30000;
 // The tags include the embedded lyrics: a few KB per track
 const FFPROBE_MAX_BUFFER = 1024 * 1024;
 const PROBE_CONCURRENCY = 4;
+const COVER_CONCURRENCY = 2;
+
+// Hidden, so listLocalFolders() never offers it for import
+const COVERS_DIR = path.join(LOCAL_MUSIC_DIR, '.covers');
+// Longest side of a stored cover. Discord shows embed thumbnails at 80 px, so
+// this is plenty, and keeps each upload around 20 KB.
+const COVER_SIZE_PX = 320;
 
 /**
  * @param {string} name - File name
@@ -117,10 +133,11 @@ function trackNumber(tags) {
 
 /**
  * Builds the queue song for a local file. The title follows the "Artist - Title"
- * shape of YouTube titles, which is what the lyrics lookup splits on.
+ * shape of YouTube titles, which is what the lyrics lookup splits on. There is
+ * no thumbnail url: what embeds show is the cover kept in COVERS_DIR.
  * @param {string} relative - '/'-separated path inside LOCAL_MUSIC_DIR
  * @param {{duration: number, tags: Object<string, string>}} format
- * @returns {{title: string, url: string, thumbnail: string, isLive: boolean, duration: number}}
+ * @returns {{title: string, url: string, thumbnail: null, isLive: boolean, duration: number}}
  */
 function toLocalSong(relative, format) {
   const artist = (format.tags.artist || '').trim();
@@ -129,11 +146,126 @@ function toLocalSong(relative, format) {
   return {
     title: artist ? `${artist} - ${name}` : name,
     url: LOCAL_TRACK_PREFIX + relative,
-    thumbnail: FALLBACK_THUMBNAIL,
+    thumbnail: null,
     isLive: false,
     duration: Math.round(format.duration)
   };
 }
+
+// ─── Covers ─────────────────────────────────────────────────
+
+/**
+ * Name of a track's cover in COVERS_DIR, derived from its path so that two
+ * tracks never share one and the name is safe as an attachment name.
+ * @param {string} relative - '/'-separated path inside LOCAL_MUSIC_DIR
+ * @returns {string}
+ */
+function coverFileName(relative) {
+  return `cover-${createHash('sha1').update(relative).digest('hex').slice(0, 16)}.jpg`;
+}
+
+/**
+ * Writes the first picture found in `input` to `output`, scaled down to
+ * COVER_SIZE_PX. For an audio file that picture is its embedded artwork.
+ * @param {string} input - Audio file or image, absolute path
+ * @param {string} output - JPEG path
+ * @returns {Promise<boolean>} false when `input` holds no picture ffmpeg can read
+ */
+function renderCover(input, output) {
+  return new Promise((resolve) => {
+    execFile(
+      'ffmpeg',
+      [
+        '-v', 'error', '-y', '-i', input,
+        '-map', '0:v:0', '-frames:v', '1',
+        '-vf', `scale=${COVER_SIZE_PX}:${COVER_SIZE_PX}:force_original_aspect_ratio=decrease`,
+        '-q:v', '4', output
+      ],
+      { timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
+      (error) => resolve(!error)
+    );
+  });
+}
+
+/**
+ * First picture of a folder, by name.
+ * @param {string} dir - Absolute path
+ * @returns {Promise<string|null>}
+ */
+async function firstFolderImage(dir) {
+  try {
+    const names = (await fs.readdir(dir, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+      .map(entry => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+    return names.length > 0 ? path.join(dir, names[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes sure a track's cover is in COVERS_DIR: the artwork embedded in the
+ * file, or else the first picture in its folder. Nothing is redone while the
+ * stored cover is newer than the track; a track left with no picture at all
+ * loses whatever cover an earlier version of the file had.
+ * @param {string} relative - '/'-separated path inside LOCAL_MUSIC_DIR
+ */
+async function ensureCover(relative) {
+  const trackPath = resolveInsideMusicDir(relative);
+  if (!trackPath) return;
+  const coverPath = path.join(COVERS_DIR, coverFileName(relative));
+
+  let trackStat;
+  try {
+    trackStat = await fs.stat(trackPath);
+  } catch {
+    return;   // The file is gone: nothing to show a cover for
+  }
+  const coverStat = await fs.stat(coverPath).catch(() => null);
+  if (coverStat && coverStat.mtimeMs >= trackStat.mtimeMs) return;
+
+  try {
+    await fs.mkdir(COVERS_DIR, { recursive: true });
+    // Rendered aside and renamed, so a message never uploads a half-written file
+    const tmpPath = coverPath.replace(/\.jpg$/, '.tmp.jpg');
+    let rendered = await renderCover(trackPath, tmpPath);
+    if (!rendered) {
+      const folderImage = await firstFolderImage(path.dirname(trackPath));
+      rendered = !!folderImage && await renderCover(folderImage, tmpPath);
+    }
+    if (rendered) {
+      await fs.rename(tmpPath, coverPath);
+    } else {
+      await fs.rm(tmpPath, { force: true });
+      await fs.rm(coverPath, { force: true });
+    }
+  } catch (e) {
+    console.warn(`⚠️ [LOCAL] Cover of ${relative} not saved: ${e.message}`);
+  }
+}
+
+/**
+ * Name of a local track's cover, to show it in an embed as
+ * "attachment://<name>" with the file uploaded alongside (localCoverPath).
+ * @param {string} url - Song url
+ * @returns {string|null} null for anything that is not a local track with a cover
+ */
+function localCoverName(url) {
+  if (!isLocalTrackUrl(url)) return null;
+  const name = coverFileName(url.slice(LOCAL_TRACK_PREFIX.length));
+  return fsSync.existsSync(path.join(COVERS_DIR, name)) ? name : null;
+}
+
+/**
+ * @param {string} name - A name returned by localCoverName()
+ * @returns {string} Absolute path of that cover
+ */
+function localCoverPath(name) {
+  return path.join(COVERS_DIR, path.basename(name));
+}
+
+// ─── Folders ────────────────────────────────────────────────
 
 /**
  * Every folder under LOCAL_MUSIC_DIR that directly holds at least one audio
@@ -164,37 +296,59 @@ async function listLocalFolders() {
 }
 
 /**
+ * Names of the audio files directly inside a folder.
+ * @param {string} folder - '/'-separated path inside LOCAL_MUSIC_DIR
+ * @returns {Promise<string[]|null>} null when the folder does not exist
+ */
+async function listAudioFiles(folder) {
+  const absoluteDir = resolveInsideMusicDir(folder);
+  if (!absoluteDir) return null;
+  try {
+    const entries = await fs.readdir(absoluteDir, { withFileTypes: true });
+    return entries.filter(entry => entry.isFile() && isAudioFile(entry.name)).map(entry => entry.name);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reads the audio files of one folder (not of its subfolders) as queue songs,
  * in album order when the files carry track numbers, by file name otherwise.
+ * Their covers are brought up to date on the way.
  * @param {string} folder - One of the paths listLocalFolders() returns
  * @returns {Promise<{songs: Array<object>, unreadable: number}|null>} null when
  *   the folder does not exist; `unreadable` counts the files ffprobe rejected
  */
 async function scanLocalFolder(folder) {
-  const absoluteDir = resolveInsideMusicDir(folder);
-  if (!absoluteDir) return null;
+  const files = await listAudioFiles(folder);
+  if (!files) return null;
 
-  let entries;
-  try {
-    entries = await fs.readdir(absoluteDir, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-
-  const files = entries.filter(entry => entry.isFile() && isAudioFile(entry.name)).map(entry => entry.name);
   const probed = await mapWithConcurrency(files, PROBE_CONCURRENCY, async (name) => {
-    const format = await probeFormat(path.join(absoluteDir, name));
-    return format && format.duration > 0 ? { name, format } : null;
+    const format = await probeFormat(path.join(LOCAL_MUSIC_DIR, folder, name));
+    return format && format.duration > 0 ? { relative: `${folder}/${name}`, name, format } : null;
   });
 
   const readable = probed.filter(Boolean);
   readable.sort((a, b) =>
     (trackNumber(a.format.tags) - trackNumber(b.format.tags)) || a.name.localeCompare(b.name));
+  await mapWithConcurrency(readable, COVER_CONCURRENCY, ({ relative }) => ensureCover(relative));
 
   return {
-    songs: readable.map(({ name, format }) => toLocalSong(`${folder}/${name}`, format)),
+    songs: readable.map(({ relative, format }) => toLocalSong(relative, format)),
     unreadable: files.length - readable.length
   };
+}
+
+/**
+ * Brings the cover of every local track up to date. Run at startup, so the
+ * covers exist for tracks however they reached the playlists.
+ */
+async function ensureLocalCovers() {
+  const tracks = [];
+  for (const folder of await listLocalFolders()) {
+    for (const name of (await listAudioFiles(folder)) || []) tracks.push(`${folder}/${name}`);
+  }
+  await mapWithConcurrency(tracks, COVER_CONCURRENCY, ensureCover);
 }
 
 /**
@@ -216,4 +370,11 @@ async function readLocalLyrics(url) {
   return key ? format.tags[key].trim() || null : null;
 }
 
-export { listLocalFolders, scanLocalFolder, readLocalLyrics };
+export {
+  listLocalFolders,
+  scanLocalFolder,
+  ensureLocalCovers,
+  localCoverName,
+  localCoverPath,
+  readLocalLyrics
+};

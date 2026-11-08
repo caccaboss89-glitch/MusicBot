@@ -17,7 +17,7 @@ import { getNextSong, resolveDeckIndex, bindDeckSong } from '../queue/QueueManag
 import { saveQueueState } from '../queue/persistence.js';
 import { sanitizeTitle } from '../utils/sanitize.js';
 import { MAX_CONSECUTIVE_PLAYBACK_FAILURES } from '../../config/index.js';
-import { createPlaybackErrorEmbed, refreshDashboard } from '../ui/index.js';
+import { createPlaybackErrorEmbed, refreshDashboard, withCoverFiles } from '../ui/index.js';
 import { recordSongStart, incrementSongsCompleted } from '../database/stats.js';
 
 // ─── Stream error tracking ─────────────────────────────────
@@ -299,7 +299,7 @@ async function notifyPlaybackError(sq, song, willSkip) {
   try {
     const channel = sq.textChannel;
     if (!channel || !channel.send) return;
-    await channel.send({ embeds: [createPlaybackErrorEmbed(song, willSkip)] });
+    await channel.send(withCoverFiles({ embeds: [createPlaybackErrorEmbed(song, willSkip)] }));
   } catch (e) {
     console.warn('⚠️ [DECK-FAILED] Unable to notify the text channel:', e.message);
   }

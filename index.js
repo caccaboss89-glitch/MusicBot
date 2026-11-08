@@ -17,6 +17,7 @@ import registerInteractionHandlers from './src/handlers/interaction.js';
 import registerVoiceStateHandler from './src/handlers/voiceState.js';
 import { pushStats } from './scripts/push-stats.js';
 import { appendCapped, cleanupOldFiles } from './src/utils/logfiles.js';
+import { ensureLocalCovers } from './src/utils/localTracks.js';
 
 // All paths resolve from the project root so the bot behaves the same no matter
 // which working directory it was launched from.
@@ -208,6 +209,9 @@ client.once('clientReady', () => {
 
   cleanupOldFiles(LOCAL_TEMP_DIR);
   setInterval(() => cleanupOldFiles(LOCAL_TEMP_DIR), TEMP_CLEANUP_INTERVAL_MS);
+
+  // In the background: until a track's cover exists its embed simply has none
+  ensureLocalCovers().catch(e => console.warn('⚠️ [LOCAL] Cover update failed:', e.message));
 });
 
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────────

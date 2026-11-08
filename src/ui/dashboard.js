@@ -3,7 +3,7 @@
  * Functions for dashboard management
  */
 
-import { createCurrentSongEmbed, createFinishedEmbed } from './embeds.js';
+import { createCurrentSongEmbed, createFinishedEmbed, withCoverFiles } from './embeds.js';
 import { createDashboardComponents } from './components.js';
 
 const MIN_UPDATE_INTERVAL_MS = 1000; // Throttle window to stay clear of Discord rate limits
@@ -38,7 +38,7 @@ async function tryRestoreDashboardMessage(serverQueue) {
  * @param {Object} payload - { embeds, components }
  */
 async function sendDashboard(serverQueue, payload) {
-  serverQueue.dashboardMessage = await serverQueue.textChannel.send(payload);
+  serverQueue.dashboardMessage = await serverQueue.textChannel.send(withCoverFiles(payload));
   serverQueue.dashboardMessageId = serverQueue.dashboardMessage.id;
 }
 
@@ -104,7 +104,7 @@ async function performUpdate(serverQueue, state) {
           serverQueue.dashboardMessageId = null;
           await sendDashboard(serverQueue, payload);
         } else {
-          await serverQueue.dashboardMessage.edit(payload);
+          await serverQueue.dashboardMessage.edit(withCoverFiles(payload));
         }
       } catch {
         // Editing failed (message deleted, missing permissions, rate limit):
