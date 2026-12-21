@@ -193,6 +193,10 @@ async function handleRustEvent(guildId, log) {
   }
 }
 
+// ffmpeg 8 prints this once at the end of every Opus stream, intact ones
+// included, so on its own it says nothing about the song.
+const OPUS_END_OF_STREAM_NOISE = 'error parsing opus packet header';
+
 /**
  * A deck reported a decoding error: blacklist the song after enough of them.
  * @param {string} guildId
@@ -201,6 +205,7 @@ async function handleRustEvent(guildId, log) {
 function handleStreamError(guildId, data) {
   const dataStr = String(data || '').toLowerCase();
   if (!dataStr.includes('opus') || !dataStr.includes('error')) return;
+  if (dataStr.includes(OPUS_END_OF_STREAM_NOISE)) return;
 
   const sq = queue.get(guildId);
   if (!sq || !sq.currentDeckLoaded) return;
