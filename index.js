@@ -17,6 +17,7 @@ import registerInteractionHandlers from './src/handlers/interaction.js';
 import registerVoiceStateHandler from './src/handlers/voiceState.js';
 import { pushStats } from './scripts/push-stats.js';
 import { appendCapped, cleanupOldFiles } from './src/utils/logfiles.js';
+import { startLibraryDownloads } from './src/utils/libraryCache.js';
 import { ensureLocalCovers } from './src/utils/localTracks.js';
 
 // All paths resolve from the project root so the bot behaves the same no matter
@@ -212,6 +213,9 @@ client.once('clientReady', () => {
 
   // In the background: until a track's cover exists its embed simply has none
   ensureLocalCovers().catch(e => console.warn('⚠️ [LOCAL] Cover update failed:', e.message));
+
+  // In the background: until a song has its copy it simply streams
+  startLibraryDownloads().catch(e => console.error('❌ [LIBRARY] Downloads stopped:', e));
 });
 
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────────

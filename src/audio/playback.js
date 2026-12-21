@@ -323,6 +323,12 @@ async function playSong(guildId, interaction = null) {
   serverQueue.bufferReady = serverQueue.bufferReady || {};
   serverQueue.bufferReady[deck] = false;
 
+  // ── Binding deck → song (source of truth for sync) ──
+  // Before the load: a file that cannot be read fails within milliseconds, and
+  // handleDeckFailed() needs to know which song that was.
+  bindDeckSong(serverQueue, deck, serverQueue.playIndex || 0, song.url);
+  bindDeckSong(serverQueue, deck === 'A' ? 'B' : 'A', null, null);
+
   safeMixerInvoke(serverQueue, guildId, () => serverQueue.mixer.load(song.url, deck), 'load');
   // IMPORTANT: Delay to allow download thread to send first audio chunk
   // Without this delay, play command executes before data arrives, causing silence.
@@ -339,10 +345,6 @@ async function playSong(guildId, interaction = null) {
   serverQueue.nextDeckTarget = null;
   serverQueue.songStartTime = Date.now();
   serverQueue.isPaused = false;
-
-  // ── Binding deck → song (source of truth for sync) ──
-  bindDeckSong(serverQueue, deck, serverQueue.playIndex || 0, song.url);
-  bindDeckSong(serverQueue, deck === 'A' ? 'B' : 'A', null, null);
 
   // Update UI
   await updateDashboard(serverQueue, createCurrentSongEmbed(serverQueue), createDashboardComponents(serverQueue));

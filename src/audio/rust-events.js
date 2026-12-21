@@ -11,10 +11,12 @@
 
 import * as PlaybackEngine from './PlaybackEngine.js';
 import * as SkipManager from './SkipManager.js';
+import { safeMixerInvoke } from './mixer-utils.js';
 import { queue } from '../state/globals.js';
 import { stateVersionManager } from '../state/StateVersion.js';
 import { getNextSong, resolveDeckIndex, bindDeckSong } from '../queue/QueueManager.js';
 import { saveQueueState } from '../queue/persistence.js';
+import { discardLibraryCopy } from '../utils/libraryCache.js';
 import { sanitizeTitle } from '../utils/sanitize.js';
 import { MAX_CONSECUTIVE_PLAYBACK_FAILURES } from '../../config/index.js';
 import { createPlaybackErrorEmbed, refreshDashboard, withCoverFiles } from '../ui/index.js';
@@ -331,8 +333,10 @@ async function skipPastFailure(guildId, targetIndex, attempt = 1) {
 
 /**
  * Rust reported a deck whose download produced no audio at all.
- * Blocking means playback is stuck on that deck: warn the users and move past
- * the song. Otherwise it is only a stale preload, silently discarded.
+ * A song that was playing from its library copy is loaded again as a stream.
+ * For the others, blocking means playback is stuck on that deck: warn the users
+ * and move past the song. Otherwise it is only a stale preload, silently
+ * discarded.
  * @param {string} guildId
  * @param {string} data - Event payload, "deck=<A|B>, blocking=<bool>"
  */
@@ -353,6 +357,19 @@ async function handleDeckFailed(guildId, data) {
   const failedIndex = resolveDeckIndex(sq, deck);
   const song = (failedIndex !== null && failedIndex !== undefined) ? sq.songs[failedIndex] : null;
   const title = song ? sanitizeTitle(song.title) : 'unknown song';
+
+  // The deck was playing a library copy: with that deleted, loading the song
+  // again on the same deck streams it, and whatever was waiting for the deck
+  // still is. A reload is not enough only when the engine had already run out of
+  // the previous song and was waiting for this one: the rules below apply then.
+  const isCurrent = failedIndex === (sq.playIndex || 0);
+  if (discardLibraryCopy(sq.mixer?.deckSources[deck]) && song && (!blocking || awaitingDeck || isCurrent)) {
+    console.warn(`⚠️  [DECK-FAILED] Library copy of "${title}" unplayable, streaming it on deck ${deck}`);
+    safeMixerInvoke(sq, guildId, () => sq.mixer.load(song.url, deck, false), 'library_fallback');
+    // The engine stops its output when the deck being heard fails
+    if (isCurrent && blocking) safeMixerInvoke(sq, guildId, () => sq.mixer.play(deck), 'library_fallback');
+    return;
+  }
 
   if (!blocking) {
     // Failed preload: drop it, the song is retried when its turn actually comes

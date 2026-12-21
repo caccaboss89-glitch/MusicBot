@@ -22,6 +22,7 @@ import {
   resolveYtDlpJsRuntime
 } from '../../config/index.js';
 import { getNextMixerGeneration } from '../state/globals.js';
+import { libraryPlaybackUrl } from '../utils/libraryCache.js';
 
 // Events printed to the console. Everything else still reaches the event
 // handler and the per-guild log file: console noise is a display concern and
@@ -51,6 +52,8 @@ class AudioMixerController {
     // whole life of the process, so its size is tracked here rather than
     // stat()ed on every line.
     this.logBytes = 0;
+    // What each deck was last given to play: a song's url, or its library copy
+    this.deckSources = { A: null, B: null };
   }
 
   start() {
@@ -251,7 +254,11 @@ class AudioMixerController {
     }
   }
 
-  load(url, deck, autoplay = true) { this.send({ op: 'load', url, deck, autoplay }); }
+  /** Loads a song on `deck`, from its library copy when there is one. */
+  load(url, deck, autoplay = true) {
+    this.deckSources[deck] = libraryPlaybackUrl(url);
+    this.send({ op: 'load', url: this.deckSources[deck], deck, autoplay });
+  }
   /** Starts `deck` from the top. To come back from a pause use resume(). */
   play(deck) { this.send({ op: 'play', deck }); }
   stopDeck(deck) { this.send({ op: 'stop_deck', deck }); }

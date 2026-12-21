@@ -388,6 +388,7 @@ async function readLocalLyrics(url) {
 }
 
 export {
+  probeFormat,
   listLocalFolders,
   scanLocalFolder,
   ensureLocalCovers,

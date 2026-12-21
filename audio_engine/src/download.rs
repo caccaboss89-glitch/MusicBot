@@ -1,7 +1,7 @@
 //! Download and decode pipeline: ffmpeg decodes the track to PCM, and the
-//! samples are pushed to the owning deck over a channel. A YouTube track reaches
-//! ffmpeg through yt-dlp, which streams it to ffmpeg's stdin; a local track is a
-//! file ffmpeg opens itself.
+//! samples are pushed to the owning deck over a channel. A web url reaches ffmpeg
+//! through yt-dlp, which streams it to ffmpeg's stdin; a local track is a file
+//! ffmpeg opens itself.
 
 use anyhow::{anyhow, Result};
 use byteorder::{ReadBytesExt, LE}; // Essential for reading audio
@@ -22,8 +22,9 @@ use crate::config::{
 };
 use crate::protocol::send_log;
 
-/// Prefix of the songs that are audio files on this machine rather than YouTube
-/// videos, followed by their '/'-separated path inside the local music folder.
+/// Prefix of the tracks that are audio files on this machine (imported ones and
+/// library copies), followed by their '/'-separated path inside the local music
+/// folder.
 /// Mirrored from LOCAL_TRACK_PREFIX in src/utils/sanitize.js.
 const LOCAL_TRACK_PREFIX: &str = "local:";
 

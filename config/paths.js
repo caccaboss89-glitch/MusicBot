@@ -64,6 +64,18 @@ export function resolveYtDlpCookieBrowser() {
   return IS_WINDOWS ? 'chromium' : null;
 }
 
+/**
+ * Whether the songs saved in the playlists are downloaded in the background
+ * (src/utils/libraryCache.js). On by default only on Linux, where the bot is
+ * hosted: a development machine has no use for the whole library.
+ * LIBRARY_DOWNLOAD_ENABLED overrides it in both directions.
+ * @returns {boolean}
+ */
+export function isLibraryDownloadEnabled() {
+  const raw = process.env.LIBRARY_DOWNLOAD_ENABLED;
+  return raw === undefined ? !IS_WINDOWS : !isEnvDisabled(raw);
+}
+
 // --- DATA FILE PATHS ---
 export const PLAYLIST_FILE = path.join(ROOT_DIR, 'data', 'playlists.json');
 export const QUEUE_FILE = path.join(ROOT_DIR, 'data', 'queue_backup.json');
@@ -76,9 +88,10 @@ export const RUST_ENGINE_PATH = path.join(ROOT_DIR, 'audio_engine', 'target', 'r
 // --- DIRECTORY PATHS ---
 export const LOCAL_TEMP_DIR = path.join(ROOT_DIR, 'temp');
 export const DATA_DIR = path.join(ROOT_DIR, 'data');
-// Audio files played in place of YouTube videos (src/utils/localTracks.js).
-// Never versioned: they are the users' own copies of the tracks. Overridable
-// with LOCAL_MUSIC_DIR to keep them out of the project folder.
+// Audio files played in place of YouTube videos: the tracks users import
+// (src/utils/localTracks.js) and the copies of the songs saved in the playlists
+// (src/utils/libraryCache.js). Never versioned. Overridable with LOCAL_MUSIC_DIR
+// to keep them out of the project folder.
 export const LOCAL_MUSIC_DIR = process.env.LOCAL_MUSIC_DIR && process.env.LOCAL_MUSIC_DIR.trim()
   ? path.resolve(process.env.LOCAL_MUSIC_DIR.trim())
   : path.join(ROOT_DIR, 'music');

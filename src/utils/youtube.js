@@ -22,7 +22,7 @@ import { UNKNOWN_TITLE } from '../ui/messages.js';
 // interpreters at once put 350-700 MB on top of the audio engine and Node,
 // which is most of the service's memory budget.
 const DURATION_FETCH_CONCURRENCY = 2;  // Duration lookups started at the same time
-const MAX_YTDLP_CONCURRENT = 3;        // Max global yt-dlp processes (cross-guild)
+const MAX_YTDLP_CONCURRENT = 3;        // Max yt-dlp processes serving users' requests (cross-guild)
 // Cap for the runs whose output is accumulated as a string and then parsed
 // (a single -J document). Playlist enumeration does not go through this path:
 // it is read line by line and never held in full, so a playlist of tens of
@@ -45,6 +45,8 @@ const FALLBACK_THUMBNAIL = 'https://i.imgur.com/AfFp7pu.png';
 // IMPORTANT: a task holding a slot must never wait for another slot, or a full
 // semaphore deadlocks. Everything that needs one acquires it through withSlot()
 // for the duration of a single yt-dlp process, and never nests two of them.
+// The library downloads (libraryCache.js) take no slot: they already run one at
+// a time, and must never keep a user's request waiting.
 let _activeProcesses = 0;
 const _waitQueue = [];
 
@@ -79,6 +81,11 @@ async function withSlot(task) {
   }
 }
 
+// yt-dlp processes still running: killed with the bot, which is the only one
+// interested in what they are doing.
+const _children = new Set();
+process.on('exit', () => _children.forEach(child => child.kill('SIGKILL')));
+
 /**
  * Spawns yt-dlp and resolves its stdout once the process exits.
  * Always drains stderr: an unread pipe fills up and blocks the child process.
@@ -98,6 +105,7 @@ function runYtDlp(args, timeoutMs, label, opts = {}) {
   return new Promise((resolve, reject) => {
     const { cmd, args: fullArgs } = getYtDlpCommand(args);
     const child = spawn(cmd, fullArgs);
+    _children.add(child);
     // Decoded as text: a multi-byte character split across two chunks would
     // otherwise be mangled, and here every chunk is concatenated to the last.
     child.stdout.setEncoding('utf8');
@@ -186,12 +194,14 @@ function runYtDlp(args, timeoutMs, label, opts = {}) {
     });
 
     child.on('error', (e) => {
+      _children.delete(child);
       clearTimers();
       console.error(`❌ [${label}] Process spawn error: ${e.message}`);
       reject(e);
     });
 
     child.on('close', (code) => {
+      _children.delete(child);
       clearTimers();
       // A process that exits without a trailing newline still has one last line
       if (reading) consumeLines(true);
@@ -370,4 +380,4 @@ async function getVideoInfo(query) {
 }
 
 // getVideoDuration only backfills durations for getVideoInfo: internal on purpose.
-export { getVideoInfo };
+export { getVideoInfo, runYtDlp };
