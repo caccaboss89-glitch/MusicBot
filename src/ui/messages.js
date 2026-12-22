@@ -86,6 +86,13 @@ export const NO_SONGS = '🚫 Nessuna canzone';
 export const ADD_SONGS_TO_START = 'Aggiungi una canzone per iniziare!';
 export const NOW_PLAYING = '🎶 In riproduzione';
 export const REQUESTED_BY = 'Richiesta da';
+export const SONG_SOURCE = 'Audio';
+// By librarySongState() result
+export const SONG_SOURCE_LABELS = {
+  saved: '💾 Salvato',
+  downloading: '⏳ In download',
+  streaming: '🌐 Da YouTube'
+};
 export const QUEUE_FINISHED = '🚫 Coda terminata';
 export const QUEUE_FINISHED_HINT = 'Premi 🔁 per riascoltare l\'ultima canzone';
 export const LAST_PLAYED = 'Ultima riprodotta:';

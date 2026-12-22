@@ -56,6 +56,7 @@ const YOUTUBE_BLOCK = /not a bot|rate-limited|try again later|captcha|likely bei
 let failures = {};
 let newFailures = 0;   // Songs failed for the first time since the last success or pause
 let pauseMs = 0;       // Length of the last pause, 0 after a success
+let downloadingName = null; // Copy name of the song being downloaded now
 
 /**
  * Name of a song's copy in LIBRARY_DIR: the video id for YouTube, a hash of the
@@ -77,6 +78,16 @@ function libraryPlaybackUrl(url) {
   if (isLocalTrackUrl(url)) return url;
   const name = copyName(url);
   return fsSync.existsSync(path.join(LIBRARY_DIR, name)) ? LIBRARY_URL_PREFIX + name : url;
+}
+
+/**
+ * Where a song's audio stands, for the dashboard.
+ * @param {string} url - Song url
+ * @returns {'saved'|'downloading'|'streaming'} 'saved' when it plays from a file on this machine
+ */
+function librarySongState(url) {
+  if (libraryPlaybackUrl(url) !== url || isLocalTrackUrl(url)) return 'saved';
+  return copyName(url) === downloadingName ? 'downloading' : 'streaming';
 }
 
 /**
@@ -188,6 +199,7 @@ async function downloadNextSong() {
   const title = sanitizeTitle(song.title);
   const gapMs = MIN_GAP_MS + Math.random() * (MAX_GAP_MS - MIN_GAP_MS);
   try {
+    downloadingName = name;
     await downloadCopy(name, song);
     console.log(`📚 [LIBRARY] Saved "${title}", ${missing.size - 1} left`);
     newFailures = 0;
@@ -214,6 +226,8 @@ async function downloadNextSong() {
     pauseMs = Math.min(pauseMs * 2 || FIRST_PAUSE_MS, LONGEST_PAUSE_MS);
     console.warn(`⏸️ [LIBRARY] Downloads paused for ${pauseMs / HOUR_MS}h`);
     return pauseMs;
+  } finally {
+    downloadingName = null;
   }
 }
 
@@ -230,4 +244,4 @@ async function startLibraryDownloads() {
   }
 }
 
-export { libraryPlaybackUrl, discardLibraryCopy, startLibraryDownloads };
+export { libraryPlaybackUrl, librarySongState, discardLibraryCopy, startLibraryDownloads };

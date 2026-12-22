@@ -7,9 +7,10 @@ import fs from 'fs';
 import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
 import { displayTitle, songLinkUrl, isLocalTrackUrl } from '../utils/sanitize.js';
 import { localCoverName, localCoverPath } from '../utils/localTracks.js';
+import { librarySongState } from '../utils/libraryCache.js';
 import { getCurrentSong } from '../queue/QueueManager.js';
 import {
-  NO_SONGS, ADD_SONGS_TO_START, NOW_PLAYING, REQUESTED_BY,
+  NO_SONGS, ADD_SONGS_TO_START, NOW_PLAYING, REQUESTED_BY, SONG_SOURCE, SONG_SOURCE_LABELS,
   QUEUE_FINISHED, QUEUE_FINISHED_HINT, LAST_PLAYED, ADD_SONGS_TO_RESTART,
   UNKNOWN_SONG, PLAYBACK_ERROR_TITLE, PLAYBACK_ERROR_WILL_SKIP, PLAYBACK_ERROR_GAVE_UP
 } from './messages.js';
@@ -91,7 +92,10 @@ function createCurrentSongEmbed(serverQueue) {
     .setTitle(displayTitle(song.title))
     .setURL(songLinkUrl(song.url))
     .setThumbnail(songThumbnail(song))
-    .addFields({ name: REQUESTED_BY, value: `<@${song.requester}>`, inline: true });
+    .addFields(
+      { name: REQUESTED_BY, value: `<@${song.requester}>`, inline: true },
+      { name: SONG_SOURCE, value: SONG_SOURCE_LABELS[librarySongState(song.url)], inline: true }
+    );
 
   // Loading footer (set by SkipManager during loading)
   if (serverQueue && serverQueue.loadingFooter) {
